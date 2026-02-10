@@ -14,12 +14,11 @@ const decrypt = (text: string) => {
 
 type MessageSide = 'me' | 'other';
 
-// Very simple in-memory "rooms" registry so different codes keep separate chats.
-// In a real app this would live on a backend or realtime service.
-const roomStore: Record<string, { id: string; sender: MessageSide; content: string; timestamp: Date }[]> = {};
+// WebSocket server URL – replace this with your own backend endpoint when ready.
+const WS_URL = 'ws://localhost:8080';
 
 export const Messaging = () => {
-  const { messages, addMessage } = useStore();
+  const { addMessage } = useStore();
   const [inputText, setInputText] = useState('');
   const [decryptionKey, setDecryptionKey] = useState('');
   const [isDecrypted, setIsDecrypted] = useState(false);
@@ -27,41 +26,109 @@ export const Messaging = () => {
   const [roomCode, setRoomCode] = useState('');
   const [activeRoom, setActiveRoom] = useState<string | null>(null);
   const [side, setSide] = useState<MessageSide>('me');
+  const [socket, setSocket] = useState<WebSocket | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<'disconnected' | 'connecting' | 'connected'>('disconnected');
+  const [roomMessages, setRoomMessages] = useState<{
+    id: string;
+    sender: MessageSide;
+    content: string;
+    timestamp: string;
+  }[]>([]);
 
-  const visibleMessages = activeRoom ? (roomStore[activeRoom] ?? []) : [];
+  // Establish WebSocket connection lazily when a room is joined/hosted
+  const ensureSocket = () => {
+    if (socket || connectionStatus === 'connecting') return;
+    setConnectionStatus('connecting');
+
+    try {
+      const ws = new WebSocket(WS_URL);
+
+      ws.onopen = () => {
+        setConnectionStatus('connected');
+        setSocket(ws);
+        if (activeRoom) {
+          ws.send(JSON.stringify({ type: 'join', room: activeRoom }));
+        }
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data.type === 'message' && data.room === activeRoom) {
+            const msg = {
+              id: data.id,
+              sender: data.sender as MessageSide,
+              content: data.content as string,
+              timestamp: data.timestamp as string,
+            };
+            setRoomMessages((prev) => [...prev, msg]);
+            addMessage({
+              id: msg.id,
+              sender: msg.sender === 'me' ? 'Me' : 'Peer',
+              content: msg.content,
+              timestamp: new Date(msg.timestamp),
+              isMe: msg.sender === 'me',
+            });
+          }
+        } catch {
+          // Ignore malformed packets
+        }
+      };
+
+      ws.onclose = () => {
+        setConnectionStatus('disconnected');
+        setSocket(null);
+      };
+
+      ws.onerror = () => {
+        setConnectionStatus('disconnected');
+      };
+    } catch {
+      setConnectionStatus('disconnected');
+    }
+  };
 
   const handleJoinRoom = () => {
     if (!roomCode.trim()) return;
     const normalized = roomCode.trim().toUpperCase();
-    if (!roomStore[normalized]) roomStore[normalized] = [];
     setActiveRoom(normalized);
+    setRoomMessages([]);
+    ensureSocket();
   };
 
   const handleHostRoom = () => {
     const code = Math.random().toString(36).substring(2, 6).toUpperCase();
-    roomStore[code] = [];
     setRoomCode(code);
     setActiveRoom(code);
+    setRoomMessages([]);
+    ensureSocket();
   };
 
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputText.trim() || !activeRoom) return;
+    if (!inputText.trim() || !activeRoom || !socket || connectionStatus !== 'connected') return;
 
-    const msg = {
-      id: Date.now().toString(),
+    const id = Date.now().toString();
+    const encryptedContent = encrypt(inputText);
+    const timestamp = new Date().toISOString();
+
+    const payload = {
+      type: 'message',
+      room: activeRoom,
+      id,
       sender: side,
-      content: encrypt(inputText),
-      timestamp: new Date(),
-    } as const;
+      content: encryptedContent,
+      timestamp,
+    };
 
-    roomStore[activeRoom] = [...(roomStore[activeRoom] ?? []), msg];
-    // Also mirror into global store so state persists while navigating tabs
+    socket.send(JSON.stringify(payload));
+
+    setRoomMessages((prev) => [...prev, { id, sender: side, content: encryptedContent, timestamp }]);
     addMessage({
-      id: msg.id,
-      sender: side === 'me' ? 'Me' : 'Guest',
-      content: msg.content,
-      timestamp: msg.timestamp,
+      id,
+      sender: side === 'me' ? 'Me' : 'Peer',
+      content: encryptedContent,
+      timestamp: new Date(timestamp),
       isMe: side === 'me',
     });
 
@@ -155,10 +222,10 @@ export const Messaging = () => {
 
       <div className="flex-1 overflow-y-auto space-y-4 pr-2">
         {activeRoom ? (
-          visibleMessages.length === 0 ? (
+          roomMessages.length === 0 ? (
             <p className="text-xs text-slate-400 mt-6 text-center">No messages yet. Start the conversation.</p>
           ) : (
-            visibleMessages.map((msg) => (
+            roomMessages.map((msg) => (
               <motion.div
                 key={msg.id}
                 initial={{ opacity: 0, y: 10 }}
@@ -205,6 +272,7 @@ export const Messaging = () => {
         <button
           type="submit"
           disabled={!activeRoom}
+          title="Send message"
           className="absolute right-2 top-2 p-2 bg-indigo-600 rounded-xl text-white shadow-md hover:bg-indigo-700 transition-colors disabled:opacity-50 disabled:hover:bg-indigo-600"
         >
           <Send size={24} />
