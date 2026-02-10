@@ -1,0 +1,38 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    background-color: #f8fafc;
+    color: #1e293b;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+@layer utilities {
+  .neu-flat {
+    background: #f8fafc;
+    box-shadow:  20px 20px 60px #d1d5db,
+                 -20px -20px 60px #ffffff;
+  }
+  
+  .neu-pressed {
+    background: #f8fafc;
+    box-shadow: inset 20px 20px 60px #d1d5db,
+                inset -20px -20px 60px #ffffff;
+  }
+}
+
+/* Custom Scrollbar for hidden feel */
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 10px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
